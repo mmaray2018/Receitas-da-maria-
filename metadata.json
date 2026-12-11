@@ -1,0 +1,6 @@
+{
+  "name": "María de los Ángeles Marcos · Cocina Macrobiótica y Energética",
+  "description": "Talleres vivenciales, asesoría nutricional y cocina macrobiótica y energética en Barcelona. De la tradición oriental a la despensa mediterránea.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
