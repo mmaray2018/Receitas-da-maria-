@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -9,6 +9,12 @@ import {
   Settings2,
 } from 'lucide-react';
 import { COMMERCIAL_OFFERS, WORKSHOP_INFO } from '../data/workshopData';
+import {
+  AuthState,
+  SiteSettings,
+  createBookingRecord,
+  subscribeNewsletterEmail,
+} from '../services/siteService';
 
 interface BookingReceipt {
   reference: string;
@@ -24,32 +30,24 @@ interface BookingReceipt {
   giftRecipient?: string;
   notes: string;
   createdAt: string;
+  savedInCloud: boolean;
 }
-
-interface PaymentSettings {
-  bizumPhone: string;
-  whatsappPhone: string;
-  iban: string;
-  stripeOrPaypalUrl: string;
-}
-
-const BOOKING_STORAGE_KEY = 'maria_marcos_ultima_solicitud';
-const PAYMENT_SETTINGS_KEY = 'maria_marcos_config_cobros';
-const NEWSLETTER_STORAGE_KEY = 'maria_marcos_newsletter_email';
-
-const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
-  bizumPhone: '+34 600 000 000',
-  whatsappPhone: '34600000000',
-  iban: 'ES00 0000 0000 0000 0000 0000',
-  stripeOrPaypalUrl: '',
-};
 
 interface BookingSectionProps {
   selectedOfferId: string;
   onChangeOfferId: (offerId: string) => void;
+  siteSettings: SiteSettings;
+  authState: AuthState;
+  onOpenCreatorPanel: () => void;
 }
 
-export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSectionProps) {
+export function BookingSection({
+  selectedOfferId,
+  onChangeOfferId,
+  siteSettings,
+  authState,
+  onOpenCreatorPanel,
+}: BookingSectionProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -58,33 +56,13 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
   const [giftRecipient, setGiftRecipient] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<BookingReceipt | null>(null);
-
-  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
-  const [editingPaymentSettings, setEditingPaymentSettings] = useState(false);
 
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterSaved, setNewsletterSaved] = useState<string | null>(null);
   const [newsletterError, setNewsletterError] = useState('');
-
-  useEffect(() => {
-    try {
-      const savedBooking = localStorage.getItem(BOOKING_STORAGE_KEY);
-      if (savedBooking) {
-        setReceipt(JSON.parse(savedBooking) as BookingReceipt);
-      }
-      const savedPay = localStorage.getItem(PAYMENT_SETTINGS_KEY);
-      if (savedPay) {
-        setPaymentSettings(JSON.parse(savedPay) as PaymentSettings);
-      }
-      const savedNews = localStorage.getItem(NEWSLETTER_STORAGE_KEY);
-      if (savedNews) {
-        setNewsletterSaved(savedNews);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+  const [submittingNewsletter, setSubmittingNewsletter] = useState(false);
 
   const currentOffer =
     COMMERCIAL_OFFERS.find((o) => o.id === selectedOfferId) ?? COMMERCIAL_OFFERS[0];
@@ -93,23 +71,7 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
   const discountApplied = Boolean(currentOffer.supportsMultiSeatDiscount && quantity >= 2);
   const totalEur = discountApplied ? Math.round(baseSubtotal * 0.9) : baseSubtotal;
 
-  const handleSavePaymentSettings = (e: FormEvent) => {
-    e.preventDefault();
-    const cleanedWhatsapp = paymentSettings.whatsappPhone.replace(/[^\d]/g, '') || '34600000000';
-    const nextSettings: PaymentSettings = {
-      ...paymentSettings,
-      whatsappPhone: cleanedWhatsapp,
-    };
-    setPaymentSettings(nextSettings);
-    try {
-      localStorage.setItem(PAYMENT_SETTINGS_KEY, JSON.stringify(nextSettings));
-    } catch {
-      // ignore
-    }
-    setEditingPaymentSettings(false);
-  };
-
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -137,8 +99,26 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
       return;
     }
 
+    setSubmitting(true);
     const refCode = `TV-${String(Math.floor(1000 + Math.random() * 9000))}`;
-    const newReceipt: BookingReceipt = {
+
+    const { savedInCloud } = await createBookingRecord({
+      reference: refCode,
+      customerName: trimmedName,
+      customerEmail: trimmedEmail,
+      customerPhone: trimmedPhone,
+      offerId: currentOffer.id,
+      offerTitle: currentOffer.title,
+      quantity,
+      totalEur,
+      discountApplied,
+      paymentMethod,
+      giftRecipient: currentOffer.isGiftCard ? giftRecipient.trim() : null,
+      notes: notes.trim() || null,
+    });
+
+    setSubmitting(false);
+    setReceipt({
       reference: refCode,
       name: trimmedName,
       email: trimmedEmail,
@@ -156,22 +136,11 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
         month: 'long',
         year: 'numeric',
       }),
-    };
-
-    try {
-      localStorage.setItem(BOOKING_STORAGE_KEY, JSON.stringify(newReceipt));
-    } catch {
-      // ignore
-    }
-    setReceipt(newReceipt);
+      savedInCloud,
+    });
   };
 
   const resetBooking = () => {
-    try {
-      localStorage.removeItem(BOOKING_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
     setReceipt(null);
     setName('');
     setEmail('');
@@ -182,7 +151,7 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
     setError('');
   };
 
-  const handleNewsletterSubmit = (e: FormEvent) => {
+  const handleNewsletterSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setNewsletterError('');
     const cleaned = newsletterEmail.trim();
@@ -190,11 +159,18 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
       setNewsletterError('Introduce un correo válido para recibir las próximas fechas.');
       return;
     }
-    try {
-      localStorage.setItem(NEWSLETTER_STORAGE_KEY, cleaned);
-    } catch {
-      // ignore
+
+    setSubmittingNewsletter(true);
+    const res = await subscribeNewsletterEmail(cleaned);
+    setSubmittingNewsletter(false);
+
+    if (!res.ok) {
+      setNewsletterError(
+        res.message || 'No se pudo guardar ahora. Inténtalo de nuevo en unos momentos.'
+      );
+      return;
     }
+
     setNewsletterSaved(cleaned);
     setNewsletterEmail('');
   };
@@ -218,7 +194,7 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
       .filter(Boolean)
       .join('\n');
 
-    return `https://wa.me/${paymentSettings.whatsappPhone}?text=${encodeURIComponent(message)}`;
+    return `https://wa.me/${siteSettings.whatsappPhone}?text=${encodeURIComponent(message)}`;
   };
 
   return (
@@ -259,99 +235,22 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
                   <p className="text-xs text-stone-300 tabular-nums">{WORKSHOP_INFO.time}</p>
                 </div>
                 <div className="p-4 rounded-lg bg-white/5 border border-white/10">
-                  <p className="text-xs text-stone-300">Datos de cobro activos</p>
+                  <p className="text-xs text-stone-300">Datos de cobro</p>
                   <p className="mt-1 text-xs font-mono text-white tabular-nums">
-                    Bizum: {paymentSettings.bizumPhone}
+                    Bizum: {siteSettings.bizumPhone}
                   </p>
                   <button
                     type="button"
-                    onClick={() => setEditingPaymentSettings((prev) => !prev)}
+                    onClick={onOpenCreatorPanel}
                     className="mt-2 inline-flex items-center gap-1.5 text-xs text-stone-200 hover:text-white underline underline-offset-4"
                   >
                     <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>
-                      {editingPaymentSettings ? 'Cerrar ajustes' : 'Configurar datos de cobro'}
+                      {authState.isAdmin ? 'Editar datos de cobro' : 'Panel de María'}
                     </span>
                   </button>
                 </div>
               </div>
-
-              {editingPaymentSettings && (
-                <form
-                  onSubmit={handleSavePaymentSettings}
-                  className="p-4 rounded-lg bg-white text-stone-900 space-y-3"
-                >
-                  <p className="text-xs font-semibold text-[#1E3524]">
-                    Ajustes de cobro de {WORKSHOP_INFO.facilitator}
-                  </p>
-                  <div>
-                    <label htmlFor="cfg-bizum" className="block text-xs text-stone-600 mb-1">
-                      Teléfono para Bizum
-                    </label>
-                    <input
-                      id="cfg-bizum"
-                      type="text"
-                      value={paymentSettings.bizumPhone}
-                      onChange={(e) =>
-                        setPaymentSettings({ ...paymentSettings, bizumPhone: e.target.value })
-                      }
-                      className="w-full px-3 py-1.5 text-xs bg-[#F9F8F6] border border-stone-300 rounded-md"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="cfg-wa" className="block text-xs text-stone-600 mb-1">
-                      WhatsApp con prefijo país (ej. 34612345678)
-                    </label>
-                    <input
-                      id="cfg-wa"
-                      type="text"
-                      value={paymentSettings.whatsappPhone}
-                      onChange={(e) =>
-                        setPaymentSettings({ ...paymentSettings, whatsappPhone: e.target.value })
-                      }
-                      className="w-full px-3 py-1.5 text-xs bg-[#F9F8F6] border border-stone-300 rounded-md"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="cfg-iban" className="block text-xs text-stone-600 mb-1">
-                      IBAN para transferencias
-                    </label>
-                    <input
-                      id="cfg-iban"
-                      type="text"
-                      value={paymentSettings.iban}
-                      onChange={(e) =>
-                        setPaymentSettings({ ...paymentSettings, iban: e.target.value })
-                      }
-                      className="w-full px-3 py-1.5 text-xs bg-[#F9F8F6] border border-stone-300 rounded-md"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="cfg-stripe" className="block text-xs text-stone-600 mb-1">
-                      Enlace de pago externo (Stripe / PayPal, opcional)
-                    </label>
-                    <input
-                      id="cfg-stripe"
-                      type="url"
-                      value={paymentSettings.stripeOrPaypalUrl}
-                      onChange={(e) =>
-                        setPaymentSettings({
-                          ...paymentSettings,
-                          stripeOrPaypalUrl: e.target.value,
-                        })
-                      }
-                      placeholder="https://buy.stripe.com/..."
-                      className="w-full px-3 py-1.5 text-xs bg-[#F9F8F6] border border-stone-300 rounded-md"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="px-3.5 py-2 text-xs font-semibold text-white bg-[#233B29] rounded-md"
-                  >
-                    Guardar configuración
-                  </button>
-                </form>
-              )}
             </div>
           </div>
 
@@ -405,7 +304,7 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
                           <span>
                             Bizum al{' '}
                             <strong className="font-mono tabular-nums">
-                              {paymentSettings.bizumPhone}
+                              {siteSettings.bizumPhone}
                             </strong>{' '}
                             (Concepto: {receipt.reference})
                           </span>
@@ -413,13 +312,13 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
                         {receipt.paymentMethod === 'transferencia' && (
                           <span>
                             Transferencia a{' '}
-                            <strong className="font-mono tabular-nums">{paymentSettings.iban}</strong>{' '}
+                            <strong className="font-mono tabular-nums">{siteSettings.iban}</strong>{' '}
                             (Concepto: {receipt.reference})
                           </span>
                         )}
                         {receipt.paymentMethod === 'tarjeta' && (
                           <span>
-                            {paymentSettings.stripeOrPaypalUrl
+                            {siteSettings.stripeOrPaypalUrl
                               ? 'Pago online mediante enlace seguro.'
                               : 'Solicitar enlace de pago con tarjeta por WhatsApp.'}
                           </span>
@@ -459,9 +358,9 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
                       <span>Confirmar por WhatsApp</span>
                     </a>
 
-                    {receipt.paymentMethod === 'tarjeta' && paymentSettings.stripeOrPaypalUrl && (
+                    {receipt.paymentMethod === 'tarjeta' && siteSettings.stripeOrPaypalUrl && (
                       <a
-                        href={paymentSettings.stripeOrPaypalUrl}
+                        href={siteSettings.stripeOrPaypalUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#1E3524] bg-[#F1EFEA] hover:bg-stone-200 rounded-lg min-h-[42px]"
@@ -689,9 +588,10 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
                     </p>
                     <button
                       type="submit"
-                      className="px-6 py-3 text-sm font-semibold text-white bg-[#233B29] hover:bg-[#192B1E] rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 min-h-[44px]"
+                      disabled={submitting}
+                      className="px-6 py-3 text-sm font-semibold text-white bg-[#233B29] hover:bg-[#192B1E] rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 min-h-[44px] disabled:opacity-60"
                     >
-                      Confirmar Pedido · {totalEur} €
+                      {submitting ? 'Registrando...' : `Confirmar Pedido · ${totalEur} €`}
                     </button>
                   </div>
                 </form>
@@ -717,10 +617,14 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
 
           {newsletterSaved ? (
             <p className="text-sm font-medium text-stone-200 bg-white/10 px-4 py-3 rounded-lg border border-white/15">
-              Correo registrado ({newsletterSaved}). Te avisaremos antes de abrir las próximas plazas.
+              Correo registrado ({newsletterSaved}). Te avisaremos antes de abrir las próximas
+              plazas.
             </p>
           ) : (
-            <form onSubmit={handleNewsletterSubmit} className="w-full lg:w-auto flex flex-col gap-2">
+            <form
+              onSubmit={handleNewsletterSubmit}
+              className="w-full lg:w-auto flex flex-col gap-2"
+            >
               <div className="flex flex-col sm:flex-row gap-2">
                 <label htmlFor="newsletter-email" className="sr-only">
                   Tu correo electrónico
@@ -736,9 +640,10 @@ export function BookingSection({ selectedOfferId, onChangeOfferId }: BookingSect
                 />
                 <button
                   type="submit"
-                  className="px-5 py-2.5 text-xs font-semibold text-[#1E3524] bg-[#F1EFEA] hover:bg-white rounded-lg whitespace-nowrap min-h-[42px]"
+                  disabled={submittingNewsletter}
+                  className="px-5 py-2.5 text-xs font-semibold text-[#1E3524] bg-[#F1EFEA] hover:bg-white rounded-lg whitespace-nowrap min-h-[42px] disabled:opacity-60"
                 >
-                  Avisarme primero
+                  {submittingNewsletter ? 'Guardando...' : 'Avisarme primero'}
                 </button>
               </div>
               {newsletterError && <p className="text-xs text-red-200">{newsletterError}</p>}

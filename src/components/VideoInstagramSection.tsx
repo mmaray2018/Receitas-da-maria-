@@ -1,8 +1,9 @@
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import {
   ExternalLink,
   Film,
   Instagram,
+  Lock,
   Plus,
   Trash2,
   Upload,
@@ -10,39 +11,31 @@ import {
 } from 'lucide-react';
 import { RECIPES } from '../data/workshopData';
 import {
-  StoredVideoItem,
-  deleteVideoItem,
-  loadAllVideos,
-  saveVideoItem,
-} from '../utils/videoStore';
-
-const IG_STORAGE_KEY = 'maria_marcos_instagram_profile';
-
-interface InstagramProfile {
-  handle: string;
-  url: string;
-  bio: string;
-}
-
-const DEFAULT_IG_PROFILE: InstagramProfile = {
-  handle: '@mariadelosangeles.macrobiotica',
-  url: 'https://www.instagram.com/',
-  bio: 'Recetas de temporada, cocciones energéticas y vida diaria en Barcelona.',
-};
+  AuthState,
+  SiteSettings,
+  VideoRecord,
+  deletePublishedVideo,
+  fetchPublishedVideos,
+  uploadAndPublishVideo,
+} from '../services/siteService';
 
 const DISH_CATEGORIES = [
   'Cocina en directo y técnicas',
   ...RECIPES.map((r) => `Plato ${String(r.id).padStart(2, '0')} · ${r.title}`),
 ];
 
-export function VideoInstagramSection() {
-  const [igProfile, setIgProfile] = useState<InstagramProfile>(DEFAULT_IG_PROFILE);
-  const [editingIg, setEditingIg] = useState(false);
-  const [igHandleInput, setIgHandleInput] = useState(DEFAULT_IG_PROFILE.handle);
-  const [igUrlInput, setIgUrlInput] = useState(DEFAULT_IG_PROFILE.url);
-  const [igBioInput, setIgBioInput] = useState(DEFAULT_IG_PROFILE.bio);
+interface VideoInstagramSectionProps {
+  authState: AuthState;
+  siteSettings: SiteSettings;
+  onOpenCreatorPanel: () => void;
+}
 
-  const [videos, setVideos] = useState<StoredVideoItem[]>([]);
+export function VideoInstagramSection({
+  authState,
+  siteSettings,
+  onOpenCreatorPanel,
+}: VideoInstagramSectionProps) {
+  const [videos, setVideos] = useState<VideoRecord[]>([]);
   const [loadingVideos, setLoadingVideos] = useState(true);
   const [showUploader, setShowUploader] = useState(false);
 
@@ -58,66 +51,10 @@ export function VideoInstagramSection() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    try {
-      const savedIg = localStorage.getItem(IG_STORAGE_KEY);
-      if (savedIg) {
-        const parsed = JSON.parse(savedIg) as InstagramProfile;
-        setIgProfile(parsed);
-        setIgHandleInput(parsed.handle);
-        setIgUrlInput(parsed.url);
-        setIgBioInput(parsed.bio);
-      }
-    } catch {
-      // ignore storage errors
-    }
-
-    loadAllVideos()
+    fetchPublishedVideos()
       .then((items) => setVideos(items))
       .finally(() => setLoadingVideos(false));
   }, []);
-
-  // Create and clean up Object URLs for video Blobs
-  const blobUrls = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const item of videos) {
-      if (item.kind === 'file' && item.fileBlob) {
-        map[item.id] = URL.createObjectURL(item.fileBlob);
-      }
-    }
-    return map;
-  }, [videos]);
-
-  useEffect(() => {
-    return () => {
-      Object.values(blobUrls).forEach((url) => URL.revokeObjectURL(url));
-    };
-  }, [blobUrls]);
-
-  const handleSaveInstagram = (e: FormEvent) => {
-    e.preventDefault();
-    const cleanHandle = igHandleInput.trim() || DEFAULT_IG_PROFILE.handle;
-    const normalizedHandle = cleanHandle.startsWith('@') ? cleanHandle : `@${cleanHandle}`;
-    let cleanUrl = igUrlInput.trim();
-    if (!cleanUrl) {
-      cleanUrl = `https://www.instagram.com/${normalizedHandle.replace(/^@/, '')}/`;
-    } else if (!/^https?:\/\//i.test(cleanUrl)) {
-      cleanUrl = `https://${cleanUrl}`;
-    }
-
-    const updated: InstagramProfile = {
-      handle: normalizedHandle,
-      url: cleanUrl,
-      bio: igBioInput.trim() || DEFAULT_IG_PROFILE.bio,
-    };
-
-    try {
-      localStorage.setItem(IG_STORAGE_KEY, JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
-    setIgProfile(updated);
-    setEditingIg(false);
-  };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     setUploadError('');
@@ -128,6 +65,10 @@ export function VideoInstagramSection() {
     }
     if (!file.type.startsWith('video/')) {
       setUploadError('Selecciona un archivo de vídeo válido (MP4, WebM o MOV).');
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      setUploadError('El vídeo supera el límite de 50 MB de Supabase Storage gratuito.');
       return;
     }
     setSelectedFile(file);
@@ -158,45 +99,50 @@ export function VideoInstagramSection() {
       return;
     }
 
-    const normalizedIgLink =
-      igLink && !/^https?:\/\//i.test(igLink) ? `https://${igLink}` : igLink || undefined;
-
     setIsSaving(true);
     try {
-      const newItem: StoredVideoItem = {
-        id: `vid_${Date.now()}`,
+      const created = await uploadAndPublishVideo({
         title,
         category: videoCategory,
-        instagramUrl: normalizedIgLink,
-        notes: videoNotes.trim() || undefined,
-        createdAt: new Date().toISOString(),
         kind: uploadKind,
-        fileBlob: uploadKind === 'file' && selectedFile ? selectedFile : undefined,
-        mimeType: uploadKind === 'file' && selectedFile ? selectedFile.type : undefined,
-      };
+        file: selectedFile,
+        instagramUrl: igLink,
+        notes: videoNotes,
+      });
 
-      await saveVideoItem(newItem);
-      setVideos((prev) => [newItem, ...prev]);
-
-      // Reset form
+      setVideos((prev) => [created, ...prev]);
       setVideoTitle('');
       setVideoIgUrl('');
       setVideoNotes('');
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       setShowUploader(false);
-    } catch {
+    } catch (err) {
       setUploadError(
-        'No se pudo guardar el vídeo en el navegador. Prueba con un archivo más ligero o enlaza el Reel de Instagram.'
+        err instanceof Error
+          ? err.message
+          : 'No se pudo subir el vídeo a Supabase. Verifica que ejecutaste schema.sql.'
       );
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleRemoveVideo = async (id: string) => {
-    await deleteVideoItem(id);
-    setVideos((prev) => prev.filter((v) => v.id !== id));
+  const handleRemoveVideo = async (video: VideoRecord) => {
+    try {
+      await deletePublishedVideo(video);
+      setVideos((prev) => prev.filter((v) => v.id !== video.id));
+    } catch {
+      // handled silently or toast
+    }
+  };
+
+  const handleUploaderButtonClick = () => {
+    if (!authState.isAdmin) {
+      onOpenCreatorPanel();
+      return;
+    }
+    setShowUploader((prev) => !prev);
   };
 
   return (
@@ -215,17 +161,22 @@ export function VideoInstagramSection() {
               Vídeos de Cocina y Canal de Instagram
             </h2>
             <p className="mt-3 text-base text-stone-700 leading-relaxed max-w-2xl">
-              Sube tus propios vídeos preparando los platos del taller directamente desde el móvil
-              o el ordenador y conéctalos con tu cuenta oficial de Instagram.
+              Elaboraciones paso a paso en cocina real y conexión directa con la cuenta oficial de
+              Instagram de María de los Ángeles Marcos.
             </p>
 
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => setShowUploader((prev) => !prev)}
+                onClick={handleUploaderButtonClick}
                 className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#233B29] hover:bg-[#192B1E] rounded-lg transition-colors min-h-[44px] whitespace-nowrap"
               >
-                {showUploader ? (
+                {!authState.isAdmin ? (
+                  <>
+                    <Lock className="w-4 h-4" aria-hidden="true" />
+                    <span>Subir vídeo (Acceso María)</span>
+                  </>
+                ) : showUploader ? (
                   <>
                     <X className="w-4 h-4" aria-hidden="true" />
                     <span>Cerrar panel de subida</span>
@@ -242,116 +193,51 @@ export function VideoInstagramSection() {
 
           {/* Instagram Profile Card */}
           <div className="lg:col-span-5 bg-white border border-stone-200 rounded-xl p-6">
-            {editingIg ? (
-              <form onSubmit={handleSaveInstagram} className="space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-sans text-sm font-semibold text-[#1E3524]">
-                    Configurar cuenta de Instagram
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setEditingIg(false)}
-                    className="text-xs text-stone-500 hover:text-stone-900"
-                  >
-                    Cancelar
-                  </button>
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-lg bg-[#233B29] text-white flex items-center justify-center shrink-0">
+                  <Instagram className="w-5 h-5" aria-hidden="true" />
                 </div>
-
                 <div>
-                  <label htmlFor="ig-handle" className="block text-xs font-medium text-stone-700 mb-1">
-                    Usuario de Instagram
-                  </label>
-                  <input
-                    id="ig-handle"
-                    type="text"
-                    value={igHandleInput}
-                    onChange={(e) => setIgHandleInput(e.target.value)}
-                    placeholder="@tu_usuario"
-                    className="w-full px-3 py-2 text-sm bg-[#F9F8F6] border border-stone-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="ig-url" className="block text-xs font-medium text-stone-700 mb-1">
-                    Enlace completo de tu perfil
-                  </label>
-                  <input
-                    id="ig-url"
-                    type="url"
-                    value={igUrlInput}
-                    onChange={(e) => setIgUrlInput(e.target.value)}
-                    placeholder="https://www.instagram.com/tu_usuario/"
-                    className="w-full px-3 py-2 text-sm bg-[#F9F8F6] border border-stone-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="ig-bio" className="block text-xs font-medium text-stone-700 mb-1">
-                    Descripción breve
-                  </label>
-                  <input
-                    id="ig-bio"
-                    type="text"
-                    value={igBioInput}
-                    onChange={(e) => setIgBioInput(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-[#F9F8F6] border border-stone-300 rounded-lg"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#233B29] rounded-lg min-h-[40px]"
-                >
-                  Guardar cuenta de Instagram
-                </button>
-              </form>
-            ) : (
-              <div>
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-lg bg-[#233B29] text-white flex items-center justify-center shrink-0">
-                      <Instagram className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <p className="text-xs text-stone-500">Instagram Oficial</p>
-                      <p className="font-sans text-base font-semibold text-[#1E3524]">
-                        {igProfile.handle}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setEditingIg(true)}
-                    className="text-xs font-medium text-stone-600 hover:text-[#1E3524] underline underline-offset-4 shrink-0"
-                  >
-                    Editar enlace
-                  </button>
-                </div>
-
-                <p className="mt-3 text-sm text-stone-600 leading-relaxed">{igProfile.bio}</p>
-
-                <div className="mt-5 pt-4 border-t border-stone-200 flex items-center justify-between gap-4">
-                  <span className="text-xs text-stone-500 tabular-nums">
-                    {videos.length} {videos.length === 1 ? 'vídeo publicado' : 'vídeos publicados'}
-                  </span>
-                  <a
-                    href={igProfile.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#1E3524] bg-[#F9F8F6] hover:bg-stone-200/70 border border-stone-300 rounded-lg transition-colors whitespace-nowrap min-h-[40px]"
-                  >
-                    <span>Seguir en Instagram</span>
-                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                  </a>
+                  <p className="text-xs text-stone-500">Instagram Oficial</p>
+                  <p className="font-sans text-base font-semibold text-[#1E3524]">
+                    {siteSettings.instagramHandle}
+                  </p>
                 </div>
               </div>
-            )}
+
+              <button
+                type="button"
+                onClick={onOpenCreatorPanel}
+                className="text-xs font-medium text-stone-600 hover:text-[#1E3524] underline underline-offset-4 shrink-0"
+              >
+                {authState.isAdmin ? 'Editar perfil' : 'Gestionar'}
+              </button>
+            </div>
+
+            <p className="mt-3 text-sm text-stone-600 leading-relaxed">
+              {siteSettings.instagramBio}
+            </p>
+
+            <div className="mt-5 pt-4 border-t border-stone-200 flex items-center justify-between gap-4">
+              <span className="text-xs text-stone-500 tabular-nums">
+                {videos.length} {videos.length === 1 ? 'vídeo publicado' : 'vídeos publicados'}
+              </span>
+              <a
+                href={siteSettings.instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#1E3524] bg-[#F9F8F6] hover:bg-stone-200/70 border border-stone-300 rounded-lg transition-colors whitespace-nowrap min-h-[40px]"
+              >
+                <span>Seguir en Instagram</span>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </a>
+            </div>
           </div>
         </div>
 
-        {/* Video Uploader Panel */}
-        {showUploader && (
+        {/* Video Uploader Panel (Admin only) */}
+        {authState.isAdmin && showUploader && (
           <form
             onSubmit={handlePublishVideo}
             className="mt-8 bg-white border border-stone-300 rounded-xl p-6 sm:p-8 space-y-5"
@@ -359,11 +245,11 @@ export function VideoInstagramSection() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-200">
               <div>
                 <h3 className="font-display text-2xl font-semibold text-[#1E3524]">
-                  Publicar nuevo vídeo de cocina
+                  Publicar nuevo vídeo en Supabase Storage
                 </h3>
                 <p className="mt-1 text-sm text-stone-600">
-                  Sube un vídeo grabado desde tu dispositivo o añade un enlace directo a un Reel de
-                  Instagram.
+                  Cualquier vídeo o Reel que publiques aquí quedará visible para todos los
+                  visitantes de la web.
                 </p>
               </div>
 
@@ -410,10 +296,10 @@ export function VideoInstagramSection() {
                   <span className="text-sm font-medium text-[#1E3524]">
                     {selectedFile
                       ? `Archivo seleccionado: ${selectedFile.name}`
-                      : 'Pulsa aquí para seleccionar un vídeo (MP4, WebM o MOV)'}
+                      : 'Pulsa aquí para seleccionar un vídeo (MP4, WebM o MOV · máx. 50 MB)'}
                   </span>
                   <span className="text-xs text-stone-500">
-                    El vídeo se guarda localmente en este navegador para reproducción inmediata.
+                    Se subirá directamente al bucket público de Supabase Storage.
                   </span>
                 </label>
                 <input
@@ -508,7 +394,7 @@ export function VideoInstagramSection() {
                 disabled={isSaving}
                 className="px-5 py-2.5 text-xs font-semibold text-white bg-[#233B29] hover:bg-[#192B1E] rounded-lg min-h-[40px] disabled:opacity-60"
               >
-                {isSaving ? 'Guardando...' : 'Publicar en la galería'}
+                {isSaving ? 'Subiendo...' : 'Publicar en la galería'}
               </button>
             </div>
           </form>
@@ -522,88 +408,85 @@ export function VideoInstagramSection() {
             </div>
           ) : videos.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {videos.map((item) => {
-                const videoSrc = blobUrls[item.id];
-                return (
-                  <article
-                    key={item.id}
-                    className="bg-white border border-stone-200 rounded-xl overflow-hidden flex flex-col justify-between"
-                  >
-                    <div>
-                      {item.kind === 'file' && videoSrc ? (
-                        <div className="aspect-video bg-stone-950">
-                          <video
-                            src={videoSrc}
-                            controls
-                            playsInline
-                            preload="metadata"
-                            className="w-full h-full object-contain"
-                          />
+              {videos.map((item) => (
+                <article
+                  key={item.id}
+                  className="bg-white border border-stone-200 rounded-xl overflow-hidden flex flex-col justify-between"
+                >
+                  <div>
+                    {item.kind === 'file' && item.videoUrl ? (
+                      <div className="aspect-video bg-stone-950">
+                        <video
+                          src={item.videoUrl}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <div className="aspect-video bg-[#1E3524] text-white p-6 flex flex-col justify-between">
+                        <div className="flex items-center justify-between text-xs text-stone-300">
+                          <span>Instagram Reel</span>
+                          <Instagram className="w-4 h-4" aria-hidden="true" />
                         </div>
-                      ) : (
-                        <div className="aspect-video bg-[#1E3524] text-white p-6 flex flex-col justify-between">
-                          <div className="flex items-center justify-between text-xs text-stone-300">
-                            <span>Instagram Reel</span>
-                            <Instagram className="w-4 h-4" aria-hidden="true" />
-                          </div>
-                          <p className="font-display text-lg font-semibold leading-snug">
-                            {item.title}
-                          </p>
-                          {item.instagramUrl && (
-                            <a
-                              href={item.instagramUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-white underline underline-offset-4"
-                            >
-                              <span>Ver vídeo en Instagram</span>
-                              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                            </a>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="p-5">
-                        <p className="text-xs text-[#9A6B2F] font-medium truncate">
-                          {item.category}
-                        </p>
-                        <h3 className="mt-1.5 font-display text-lg font-semibold text-[#1E3524] leading-snug">
+                        <p className="font-display text-lg font-semibold leading-snug">
                           {item.title}
-                        </h3>
-                        {item.notes && (
-                          <p className="mt-2 text-sm text-stone-600 leading-relaxed">{item.notes}</p>
+                        </p>
+                        {item.instagramUrl && (
+                          <a
+                            href={item.instagramUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-white underline underline-offset-4"
+                          >
+                            <span>Ver vídeo en Instagram</span>
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          </a>
                         )}
                       </div>
-                    </div>
+                    )}
 
-                    <div className="px-5 pb-4 pt-3 border-t border-stone-200 flex items-center justify-between gap-3">
-                      {item.instagramUrl ? (
-                        <a
-                          href={item.instagramUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E3524] hover:underline underline-offset-4"
-                        >
-                          <Instagram className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Ver en Instagram</span>
-                        </a>
-                      ) : (
-                        <span className="text-xs text-stone-400">Vídeo local</span>
+                    <div className="p-5">
+                      <p className="text-xs text-[#9A6B2F] font-medium truncate">{item.category}</p>
+                      <h3 className="mt-1.5 font-display text-lg font-semibold text-[#1E3524] leading-snug">
+                        {item.title}
+                      </h3>
+                      {item.notes && (
+                        <p className="mt-2 text-sm text-stone-600 leading-relaxed">{item.notes}</p>
                       )}
+                    </div>
+                  </div>
 
+                  <div className="px-5 pb-4 pt-3 border-t border-stone-200 flex items-center justify-between gap-3">
+                    {item.instagramUrl ? (
+                      <a
+                        href={item.instagramUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E3524] hover:underline underline-offset-4"
+                      >
+                        <Instagram className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Ver en Instagram</span>
+                      </a>
+                    ) : (
+                      <span className="text-xs text-stone-400">Cocina en directo</span>
+                    )}
+
+                    {authState.isAdmin && (
                       <button
                         type="button"
-                        onClick={() => handleRemoveVideo(item.id)}
+                        onClick={() => handleRemoveVideo(item)}
                         aria-label={`Eliminar ${item.title}`}
                         className="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-red-700 py-1 px-2 rounded"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Eliminar</span>
                       </button>
-                    </div>
-                  </article>
-                );
-              })}
+                    )}
+                  </div>
+                </article>
+              ))}
             </div>
           ) : (
             <div className="bg-white border border-stone-200 rounded-xl p-8 sm:p-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
@@ -613,21 +496,21 @@ export function VideoInstagramSection() {
                 </div>
                 <div>
                   <h3 className="font-display text-xl font-semibold text-[#1E3524]">
-                    Tu galería de vídeos está lista para estrenar
+                    Galería de vídeos lista para publicar
                   </h3>
                   <p className="mt-1 text-sm text-stone-600 max-w-xl">
-                    Sube vídeos cortos preparando la crema nishime, el prensado de lombarda o el
-                    amasado del chucrut, o enlaza directamente tus Reels de Instagram.
+                    Los vídeos y Reels que publique María se guardarán en Supabase Storage para que
+                    todos los visitantes puedan reproducirlos aquí mismo.
                   </p>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => setShowUploader(true)}
+                onClick={handleUploaderButtonClick}
                 className="px-4 py-2.5 text-xs font-semibold text-white bg-[#233B29] hover:bg-[#192B1E] rounded-lg whitespace-nowrap shrink-0 min-h-[40px]"
               >
-                Subir primer vídeo
+                {authState.isAdmin ? 'Subir primer vídeo' : 'Acceso de María'}
               </button>
             </div>
           )}
