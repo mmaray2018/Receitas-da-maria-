@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search, Utensils, X } from 'lucide-react';
-import { RECIPES, Recipe, WORKING_GROUPS } from '../data/workshopData';
+import { Recipe, WORKING_GROUPS } from '../data/workshopData';
 
 const COURSES: Array<'Todos' | Recipe['course']> = [
   'Todos',
@@ -9,8 +9,6 @@ const COURSES: Array<'Todos' | Recipe['course']> = [
   'Segundo',
   'Postre',
 ];
-
-const FEATURED_VIVID_DISHES = RECIPES.filter((r) => Boolean(r.image));
 
 function RecipeImage({
   src,
@@ -22,6 +20,10 @@ function RecipeImage({
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (failed) {
     return (
@@ -45,15 +47,20 @@ function RecipeImage({
   );
 }
 
-export function RecipeBookSection() {
+interface RecipeBookSectionProps {
+  recipes: Recipe[];
+}
+
+export function RecipeBookSection({ recipes }: RecipeBookSectionProps) {
   const [selectedGroup, setSelectedGroup] = useState<number>(0);
   const [selectedCourse, setSelectedCourse] = useState<'Todos' | Recipe['course']>('Todos');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeRecipe, setActiveRecipe] = useState<Recipe | null>(null);
 
+  const featuredDishes = recipes.filter((r) => Boolean(r.image));
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
-  const filteredRecipes = RECIPES.filter((recipe) => {
+  const filteredRecipes = recipes.filter((recipe) => {
     const matchesGroup = selectedGroup === 0 || recipe.groupId === selectedGroup;
     const matchesCourse = selectedCourse === 'Todos' || recipe.course === selectedCourse;
     const matchesSearch =
@@ -75,70 +82,72 @@ export function RecipeBookSection() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeRecipe]);
 
-  const activeIndex = activeRecipe ? RECIPES.findIndex((r) => r.id === activeRecipe.id) : -1;
+  const activeIndex = activeRecipe ? recipes.findIndex((r) => r.id === activeRecipe.id) : -1;
 
   const navigateRecipe = (direction: -1 | 1) => {
-    if (activeIndex === -1) return;
-    const nextIndex = (activeIndex + direction + RECIPES.length) % RECIPES.length;
-    setActiveRecipe(RECIPES[nextIndex]);
+    if (activeIndex === -1 || recipes.length === 0) return;
+    const nextIndex = (activeIndex + direction + recipes.length) % recipes.length;
+    setActiveRecipe(recipes[nextIndex]);
   };
 
   return (
     <section id="recetario" className="py-16 lg:py-24 bg-white border-b border-stone-200">
       <div className="max-w-7xl mx-auto px-6 lg:px-10">
         {/* Vivid Culinary Gallery Strip */}
-        <div className="pb-14 mb-14 border-b border-stone-200">
-          <div className="max-w-2xl">
-            <p className="text-xs font-medium text-stone-500">
-              Cocina de Temporada en Color · Fotografía Culinaria
-            </p>
-            <h2
-              className="mt-2 font-display text-3xl lg:text-4xl font-semibold tracking-tight text-[#1E3524]"
-              style={{ textWrap: 'balance' }}
-            >
-              Platos vivos elaborados con ingredientes ecológicos de estación
-            </h2>
-            <p className="mt-3 text-base text-stone-700 leading-relaxed">
-              Cada color responde a un movimiento energético de los Cinco Elementos: el verde
-              ascendente de las hojas al vapor, el naranja dulce de la cocción nishime, el rubí
-              depurativo de la lombarda y la granada. Pulsa cualquier plato para abrir su ficha.
-            </p>
-          </div>
-
-          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {FEATURED_VIVID_DISHES.map((dish) => (
-              <button
-                key={dish.id}
-                type="button"
-                onClick={() => setActiveRecipe(dish)}
-                className="group text-left bg-[#F9F8F6] border border-stone-200 hover:border-[#233B29] rounded-xl overflow-hidden transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#233B29]"
+        {featuredDishes.length > 0 && (
+          <div className="pb-14 mb-14 border-b border-stone-200">
+            <div className="max-w-2xl">
+              <p className="text-xs font-medium text-stone-500">
+                Cocina de Temporada en Color · Fotografía Culinaria
+              </p>
+              <h2
+                className="mt-2 font-display text-3xl lg:text-4xl font-semibold tracking-tight text-[#1E3524]"
+                style={{ textWrap: 'balance' }}
               >
-                <div className="aspect-[4/3] w-full overflow-hidden bg-[#F1EFEA]">
-                  {dish.image && (
-                    <RecipeImage
-                      src={dish.image}
-                      alt={dish.title}
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
-                    />
-                  )}
-                </div>
-                <div className="p-5">
-                  <p className="text-xs font-mono text-stone-500 tabular-nums">
-                    Plato {String(dish.id).padStart(2, '0')} · {dish.course}
-                  </p>
-                  <h3 className="mt-1.5 font-display text-lg font-semibold text-[#1E3524] leading-snug">
-                    {dish.title}
-                  </h3>
-                  {dish.colorNote && (
-                    <p className="mt-1.5 text-xs text-[#9A6B2F] font-medium">{dish.colorNote}</p>
-                  )}
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
+                Platos vivos elaborados con ingredientes ecológicos de estación
+              </h2>
+              <p className="mt-3 text-base text-stone-700 leading-relaxed">
+                Cada color responde a un movimiento energético de los Cinco Elementos: el verde
+                ascendente de las hojas al vapor, el naranja dulce de la cocción nishime, el rubí
+                depurativo de la lombarda y la granada. Pulsa cualquier plato para abrir su ficha.
+              </p>
+            </div>
 
-        {/* Full 15-Recipe Directory Header & Search */}
+            <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {featuredDishes.map((dish) => (
+                <button
+                  key={dish.id}
+                  type="button"
+                  onClick={() => setActiveRecipe(dish)}
+                  className="group text-left bg-[#F9F8F6] border border-stone-200 hover:border-[#233B29] rounded-xl overflow-hidden transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#233B29]"
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden bg-[#F1EFEA]">
+                    {dish.image && (
+                      <RecipeImage
+                        src={dish.image}
+                        alt={dish.title}
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                      />
+                    )}
+                  </div>
+                  <div className="p-5">
+                    <p className="text-xs font-mono text-stone-500 tabular-nums">
+                      Plato {String(dish.id).padStart(2, '0')} · {dish.course}
+                    </p>
+                    <h3 className="mt-1.5 font-display text-lg font-semibold text-[#1E3524] leading-snug">
+                      {dish.title}
+                    </h3>
+                    {dish.colorNote && (
+                      <p className="mt-1.5 text-xs text-[#9A6B2F] font-medium">{dish.colorNote}</p>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Full Recipe Directory Header & Search */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="max-w-2xl">
             <p className="text-xs font-medium text-stone-500">
@@ -148,7 +157,7 @@ export function RecipeBookSection() {
               className="mt-2 font-display text-3xl lg:text-4xl font-semibold tracking-tight text-[#1E3524]"
               style={{ textWrap: 'balance' }}
             >
-              Recetario Oficial de las 15 Elaboraciones
+              Recetario Oficial de las {recipes.length} Elaboraciones
             </h2>
             <p className="mt-3 text-base text-stone-700 leading-relaxed">
               Consulta cada plato organizado por estación de cocina y orden trofológico, con sus
@@ -195,7 +204,7 @@ export function RecipeBookSection() {
                   : 'bg-[#F9F8F6] text-stone-700 hover:bg-stone-200/70'
               }`}
             >
-              Todos los grupos (15)
+              Todos los grupos ({recipes.length})
             </button>
             {WORKING_GROUPS.map((group) => (
               <button
@@ -385,8 +394,8 @@ export function RecipeBookSection() {
                   Ingredientes (20 PAX)
                 </h4>
                 <ul className="mt-3 space-y-2 text-sm text-stone-700">
-                  {activeRecipe.ingredients.map((item) => (
-                    <li key={item} className="leading-snug">
+                  {activeRecipe.ingredients.map((item, idx) => (
+                    <li key={`${idx}-${item}`} className="leading-snug">
                       · {item}
                     </li>
                   ))}
@@ -399,7 +408,7 @@ export function RecipeBookSection() {
                 </h4>
                 <ol className="mt-3 space-y-3 text-sm text-stone-700">
                   {activeRecipe.steps.map((step, idx) => (
-                    <li key={step} className="flex gap-3 leading-relaxed">
+                    <li key={`${idx}-${step}`} className="flex gap-3 leading-relaxed">
                       <span className="font-mono text-xs font-semibold text-[#9A6B2F] pt-0.5 tabular-nums shrink-0">
                         {idx + 1}.
                       </span>

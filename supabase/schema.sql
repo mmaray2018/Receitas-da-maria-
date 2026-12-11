@@ -295,3 +295,29 @@ CREATE POLICY "Admin deletes media files"
   FOR DELETE
   TO authenticated
   USING (bucket_id = 'media' AND public.is_admin());
+
+-- ----------------------------------------------------------------------------
+-- 7. CMS DE CONTENIDOS EDITABLES (Portada, Textos, Recetas, Fotos y Tarifas)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.cms_blocks (
+  key text PRIMARY KEY,
+  payload jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.cms_blocks ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public reads cms blocks" ON public.cms_blocks;
+CREATE POLICY "Public reads cms blocks"
+  ON public.cms_blocks
+  FOR SELECT
+  TO anon, authenticated
+  USING (true);
+
+DROP POLICY IF EXISTS "Admin manages cms blocks" ON public.cms_blocks;
+CREATE POLICY "Admin manages cms blocks"
+  ON public.cms_blocks
+  FOR ALL
+  TO authenticated
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());

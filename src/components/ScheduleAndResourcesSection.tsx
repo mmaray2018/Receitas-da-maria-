@@ -1,16 +1,19 @@
 import { Check, ExternalLink, FileDown } from 'lucide-react';
 import {
-  COMMERCIAL_OFFERS,
   CommercialOffer,
   OFFICIAL_DOCUMENTS,
   SCHEDULE_BLOCKS,
 } from '../data/workshopData';
 
 interface ScheduleAndResourcesSectionProps {
+  offers: CommercialOffer[];
   onSelectOffer: (offerId: string) => void;
 }
 
-export function ScheduleAndResourcesSection({ onSelectOffer }: ScheduleAndResourcesSectionProps) {
+export function ScheduleAndResourcesSection({
+  offers,
+  onSelectOffer,
+}: ScheduleAndResourcesSectionProps) {
   const handleSelect = (offer: CommercialOffer) => {
     onSelectOffer(offer.id);
     const el = document.getElementById('reserva');
@@ -42,7 +45,7 @@ export function ScheduleAndResourcesSection({ onSelectOffer }: ScheduleAndResour
           </div>
 
           <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {COMMERCIAL_OFFERS.map((offer) => (
+            {offers.map((offer) => (
               <article
                 key={offer.id}
                 className="bg-[#F9F8F6] border border-stone-200 rounded-xl p-6 flex flex-col justify-between"
@@ -65,8 +68,8 @@ export function ScheduleAndResourcesSection({ onSelectOffer }: ScheduleAndResour
                   <p className="mt-3.5 text-sm text-stone-700 leading-relaxed">{offer.summary}</p>
 
                   <ul className="mt-5 space-y-2 text-xs text-stone-700">
-                    {offer.includes.map((item) => (
-                      <li key={item} className="flex items-start gap-2 leading-snug">
+                    {offer.includes.map((item, idx) => (
+                      <li key={`${idx}-${item}`} className="flex items-start gap-2 leading-snug">
                         <Check className="w-3.5 h-3.5 text-[#233B29] shrink-0 mt-0.5" aria-hidden="true" />
                         <span>{item}</span>
                       </li>

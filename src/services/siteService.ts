@@ -1,6 +1,78 @@
 import { SUPABASE_MEDIA_BUCKET } from '../config/supabase';
+import {
+  COMMERCIAL_OFFERS,
+  CommercialOffer,
+  RECIPES,
+  Recipe,
+  WORKSHOP_INFO,
+} from '../data/workshopData';
 import { sanitizeHttpUrl } from '../lib/sanitize';
 import { supabase } from '../lib/supabaseClient';
+
+export interface HeroKpiItem {
+  value: string;
+  label: string;
+}
+
+export interface HeroCmsConfig {
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  facilitator: string;
+  date: string;
+  time: string;
+  venue: string;
+  address: string;
+  posterPath: string;
+  primaryCtaLabel: string;
+  secondaryCtaLabel: string;
+  kpis: HeroKpiItem[];
+}
+
+export const DEFAULT_HERO_CONFIG: HeroCmsConfig = {
+  eyebrow: `Barcelona · ${WORKSHOP_INFO.venue} · ${WORKSHOP_INFO.date}`,
+  title: WORKSHOP_INFO.title,
+  subtitle: WORKSHOP_INFO.subtitle,
+  description:
+    'Un puente directo entre el equilibrio Yin-Yang de George Ohsawa, la trofología mediterránea del Profesor Nicolás Capo y los Cinco Elementos de Montse Bradford.',
+  facilitator: WORKSHOP_INFO.facilitator,
+  date: WORKSHOP_INFO.date,
+  time: WORKSHOP_INFO.time,
+  venue: WORKSHOP_INFO.venue,
+  address: WORKSHOP_INFO.address,
+  posterPath: WORKSHOP_INFO.posterPath,
+  primaryCtaLabel: 'Reservar Plaza',
+  secondaryCtaLabel: 'Explorar las 15 elaboraciones',
+  kpis: [
+    { value: '5 horas', label: 'Práctica guiada en cocina y degustación' },
+    { value: '15 recetas', label: 'Elaboraciones de otoño e invierno' },
+    { value: '20 plazas', label: '5 grupos de 4 personas · Dossier incluido' },
+    { value: '3 pilares', label: 'Ohsawa · Prof. Nicolás Capo · Montse Bradford' },
+  ],
+};
+
+export interface CmsContentState {
+  hero: HeroCmsConfig;
+  recipes: Recipe[];
+  offers: CommercialOffer[];
+}
+
+export const DEFAULT_CMS_CONTENT: CmsContentState = {
+  hero: DEFAULT_HERO_CONFIG,
+  recipes: RECIPES,
+  offers: COMMERCIAL_OFFERS,
+};
+
+export function sanitizeAssetOrHttpUrl(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  return sanitizeHttpUrl(trimmed) ?? undefined;
+}
 
 export interface SiteSettings {
   instagramHandle: string;
@@ -411,6 +483,16 @@ export async function updateBookingStatus(
   if (error) throw new Error(error.message);
 }
 
+export async function deleteBookingRecord(id: string): Promise<void> {
+  const { error } = await supabase.from('bookings').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteSubscriberRecord(id: string): Promise<void> {
+  const { error } = await supabase.from('newsletter_subscribers').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+}
+
 export async function subscribeNewsletterEmail(
   email: string
 ): Promise<{ ok: boolean; alreadyExists?: boolean; message?: string }> {
@@ -439,3 +521,112 @@ export async function fetchNewsletterSubscribers(): Promise<SubscriberRecord[]> 
     createdAt: row.created_at,
   }));
 }
+
+export async function uploadImageFileToStorage(
+  file: File,
+  folder: 'covers' | 'dishes'
+): Promise<{ storagePath: string; publicUrl: string }> {
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+  if (!allowedTypes.includes(file.type)) {
+    throw new Error('Formato no válido. Usa una imagen JPG, PNG o WebP.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('La imagen supera el máximo recomendado de 10 MB.');
+  }
+
+  const safeExt =
+    file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+  const filePath = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(SUPABASE_MEDIA_BUCKET)
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: file.type,
+    });
+
+  if (uploadError) {
+    throw new Error(uploadError.message);
+  }
+
+  const { data: urlData } = supabase.storage
+    .from(SUPABASE_MEDIA_BUCKET)
+    .getPublicUrl(filePath);
+
+  return {
+    storagePath: filePath,
+    publicUrl: urlData.publicUrl,
+  };
+}
+
+export async function fetchCmsContent(): Promise<CmsContentState> {
+  try {
+    const { data, error } = await supabase.from('cms_blocks').select('key, payload');
+    if (error || !data || data.length === 0) {
+      return DEFAULT_CMS_CONTENT;
+    }
+
+    let hero = DEFAULT_HERO_CONFIG;
+    let recipes = RECIPES;
+    let offers = COMMERCIAL_OFFERS;
+
+    for (const row of data) {
+      if (row.key === 'hero' && row.payload && typeof row.payload === 'object') {
+        const raw = row.payload as Partial<HeroCmsConfig>;
+        hero = {
+          ...DEFAULT_HERO_CONFIG,
+          ...raw,
+          posterPath:
+            sanitizeAssetOrHttpUrl(raw.posterPath) ?? DEFAULT_HERO_CONFIG.posterPath,
+          kpis:
+            Array.isArray(raw.kpis) && raw.kpis.length === 4
+              ? raw.kpis.map((item, idx) => ({
+                  value: String(item?.value ?? DEFAULT_HERO_CONFIG.kpis[idx].value),
+                  label: String(item?.label ?? DEFAULT_HERO_CONFIG.kpis[idx].label),
+                }))
+              : DEFAULT_HERO_CONFIG.kpis,
+        };
+      } else if (row.key === 'recipes' && Array.isArray(row.payload)) {
+        const parsed = (row.payload as Recipe[])
+          .filter((r) => r && typeof r.title === 'string' && typeof r.id === 'number')
+          .map((r) => ({
+            ...r,
+            image: sanitizeAssetOrHttpUrl(r.image),
+            ingredients: Array.isArray(r.ingredients) ? r.ingredients : [],
+            steps: Array.isArray(r.steps) ? r.steps : [],
+          }));
+        if (parsed.length > 0) {
+          recipes = parsed;
+        }
+      } else if (row.key === 'offers' && Array.isArray(row.payload)) {
+        const parsed = (row.payload as CommercialOffer[]).filter(
+          (o) => o && typeof o.id === 'string' && typeof o.title === 'string'
+        );
+        if (parsed.length > 0) {
+          offers = parsed;
+        }
+      }
+    }
+
+    return { hero, recipes, offers };
+  } catch {
+    return DEFAULT_CMS_CONTENT;
+  }
+}
+
+export async function saveCmsBlock(
+  key: 'hero' | 'recipes' | 'offers',
+  payload: unknown
+): Promise<void> {
+  const { error } = await supabase.from('cms_blocks').upsert({
+    key,
+    payload,
+    updated_at: new Date().toISOString(),
+  });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
